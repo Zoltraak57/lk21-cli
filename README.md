@@ -363,7 +363,7 @@ when they cannot be resolved, the client falls back to `p2p`.
 ## Maintainer
 
 `lk21-cli` is built and maintained by
-**[Zoltraak57](https://github.com/Zoltraak57)** (Zola Maulana).
+**[Zoltraak57]
 
 - GitHub: [@Zoltraak57](https://github.com/Zoltraak57)
 - Issues: [github.com/Zoltraak57/lk21-cli/issues](https://github.com/Zoltraak57/lk21-cli/issues)
