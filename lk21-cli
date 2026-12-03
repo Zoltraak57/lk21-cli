@@ -1,0 +1,933 @@
+#!/bin/sh
+# lk21-cli - search, browse, and stream movies/series from lk21.de
+# POSIX sh; see README.md for dependencies and usage.
+
+version_number="0.1.0"
+
+site="${LK21_SITE:-https://lk21.de}"
+site="${site%/}"
+search_base="${LK21_SEARCH_BASE:-}"
+search_base="${search_base%/}"
+search_referer="${LK21_SEARCH_REFERER:-https://tv13.lk21official.cc/}"
+series_site="${LK21_SERIES_SITE:-https://dramamu.lk21.de}"
+series_site="${series_site%/}"
+user_agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+referer="$site/"
+
+state_dir="${LK21_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/lk21-cli}"
+histfile="$state_dir/history"
+
+curl_exe="${LK21_CURL:-curl}"
+download_dir="${LK21_DOWNLOAD_DIR:-.}"
+menu_program="${LK21_MENU:-}"
+player_function="${LK21_PLAYER:-}"
+player_extra_flags="${LK21_PLAYER_FLAGS:-}"
+server="${LK21_SERVER:-p2p}"
+no_detach=0
+debug=0
+page=1
+query=""
+command=""
+slug=""
+season=""
+episode=""
+index=""
+download=0
+tmpdir=""
+
+die() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+info() {
+    printf '%s\n' "$*" >&2
+}
+
+warn() {
+    printf '%s\n' "$*" >&2
+}
+
+cleanup() {
+    [ -n "${tmpdir:-}" ] && rm -rf "$tmpdir"
+}
+
+dep_ch() {
+    command -v "$1" >/dev/null 2>&1 || die "Program $1 not found. Please install it."
+}
+
+dep_ch_failover() {
+    _rest="$1"
+    while [ -n "$_rest" ]; do
+        _prog="${_rest%%,*}"
+        if command -v "$_prog" >/dev/null 2>&1; then
+            printf '%s' "$_prog"
+            return 0
+        fi
+        [ "$_rest" = "$_prog" ] && break
+        _rest="${_rest#*,}"
+    done
+    return 1
+}
+
+is_android() {
+    case "${TERMUX_VERSION:-}" in ?*) return 0 ;; esac
+    case "${PREFIX:-}" in *com.termux*) return 0 ;; esac
+    case "$(uname -a 2>/dev/null)" in *ndroid* | *NDROID*) return 0 ;; esac
+    return 1
+}
+
+android_player_for() {
+    case "$1" in
+        "" | mpv | android_mpv) printf 'android_mpv' ;;
+        vlc | android_vlc) printf 'android_vlc' ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# mpv-android takes no playback options from the intent, so the referrer and
+# user agent go into a file the user includes from mpv.conf.
+android_mpv_config_write() {
+    _conf_dir="${1:-${LK21_MPV_CONFIG_DIR:-/storage/emulated/0/mpv}}"
+    mkdir -p "$_conf_dir" 2>/dev/null || return 1
+    printf 'referrer=%s\nuser-agent=%s\n' "$referer" "$user_agent" >"$_conf_dir/mpv.config.mp4"
+}
+
+android_mpv_play() {
+    android_mpv_config_write ||
+        warn "Cannot write ${LK21_MPV_CONFIG_DIR:-/storage/emulated/0/mpv}/mpv.config.mp4; run termux-setup-storage"
+    # shellcheck disable=SC2086
+    nohup am start --user 0 -a android.intent.action.VIEW -d "$_video" \
+        -n is.xyz.mpv/.MPVActivity -e "title" "$_play_title" \
+        $player_extra_flags >/dev/null 2>&1 &
+}
+
+android_vlc_play() {
+    # shellcheck disable=SC2086
+    nohup am start --user 0 -a android.intent.action.VIEW -d "$_video" \
+        -n org.videolan.vlc/org.videolan.vlc.gui.video.VideoPlayerActivity \
+        -e "title" "$_play_title" $player_extra_flags >/dev/null 2>&1 &
+}
+
+android_cleanup() {
+    case "$player_function" in
+        android_mpv) : >"${LK21_MPV_CONFIG_DIR:-/storage/emulated/0/mpv}/mpv.config.mp4" 2>/dev/null ;;
+    esac
+}
+
+normalize_query() {
+    printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+        -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+}
+
+url_origin() {
+    printf '%s\n' "$1" | sed -E 's#^(https?://[^/]+).*#\1#'
+}
+
+strip_tags() {
+    sed -E 's/<[^>]*>//g'
+}
+
+decode_entities() {
+    sed -e "s/&#0*39;/'/g" \
+        -e 's/&#8217;/'"'"'/g' \
+        -e 's/&#8211;/-/g' \
+        -e 's/&#8212;/--/g' \
+        -e 's/&#8220;/"/g' \
+        -e 's/&#8221;/"/g' \
+        -e 's/&#038;/\&/g' \
+        -e 's/&quot;/"/g' \
+        -e 's/&lt;/</g' \
+        -e 's/&gt;/>/g' \
+        -e 's/&amp;/\&/g' \
+        -e 's/&#160;/ /g' \
+        -e 's/&nbsp;/ /g'
+}
+
+decode_json() {
+    sed -e 's/\\"/"/g' \
+        -e 's/\\\//\//g' \
+        -e 's/\\u0026/\&/g' \
+        -e 's/\\u003c/</g' \
+        -e 's/\\u003e/>/g' \
+        -e 's/\\u0027/'"'"'/g' \
+        -e "s/\\\\'/'/g" \
+        -e 's/\\u00e9/é/g'
+}
+
+json_str_field() {
+    sed -nE 's/.*"'"$1"'":"(([^"\\]|\\.)*)".*/\1/p' | head -n 1 | decode_json
+}
+
+json_num_field() {
+    sed -nE 's/.*"'"$1"'":(-?[0-9]+(\.[0-9]+)?).*/\1/p' | head -n 1
+}
+
+# NETWORK
+
+fetch() {
+    _url="$1"
+    _ref="${2:-$referer}"
+    "$curl_exe" -fsSL --max-time 30 -A "$user_agent" -e "$_ref" "$_url" || return 1
+}
+
+# Fetch a page and keep both the body and the final URL after redirects.
+fetch_page() {
+    _url="$1"
+    _ref="${2:-$referer}"
+    _page_url="$("$curl_exe" -fsSL --max-time 30 -A "$user_agent" -e "$_ref" \
+        -o "$tmpdir/page.html" -w '%{url_effective}' "$_url")" || return 1
+    _page="$(cat "$tmpdir/page.html")"
+    [ -n "$_page" ] || return 1
+}
+
+video_ok() {
+    _code="$("$curl_exe" -sIL --max-time 20 -A "$user_agent" -e "$referer" \
+        -o /dev/null -w '%{http_code}' "$1" 2>/dev/null)"
+    case "$_code" in
+        200 | 206) return 0 ;;
+    esac
+    _code="$("$curl_exe" -sL --max-time 20 -A "$user_agent" -e "$referer" \
+        -r 0-0 -o /dev/null -w '%{http_code}' "$1" 2>/dev/null)"
+    case "$_code" in
+        200 | 206) return 0 ;;
+    esac
+    return 1
+}
+
+# UI
+
+# Monochrome by design: bold for the label, plain for the rest.
+menu_label() {
+    case "$menu_program" in
+        fzf) printf '\033[1m%s\033[0m %s' "$1" "$2" ;;
+        *) printf '%s %s' "$1" "$2" ;;
+    esac
+}
+
+menu() {
+    case "$menu_program" in
+        fzf) fzf --reverse --cycle --prompt "$1" ;;
+        rofi) rofi -sort -dmenu -i -p "$1" ;;
+        dmenu) dmenu -l 20 -p "$1" ;;
+        plain) plain_menu "$1" ;;
+        *) "$menu_program" "$1" ;;
+    esac
+}
+
+plain_menu() {
+    _label="$1"
+    if [ ! -r /dev/tty ]; then
+        die "No interactive menu. Install fzf or pass --select-nth / --episode."
+    fi
+    nl -w 2 -s ') ' >&2
+    printf '%s' "$_label" >&2
+    if [ -r /dev/tty ]; then
+        IFS= read -r _answer </dev/tty
+    else
+        IFS= read -r _answer
+    fi
+    printf '%s\n' "$_answer"
+}
+
+# Number the candidates and return the chosen original line.
+# Optional second argument picks which tab-separated field to show in the menu.
+nth() {
+    _stdin="$(cat)"
+    [ -z "$_stdin" ] && return 1
+    _count="$(printf '%s\n' "$_stdin" | wc -l | tr -d '[:space:]')"
+    if [ "$_count" -eq 1 ]; then
+        printf '%s\n' "$_stdin"
+        return 0
+    fi
+    if [ -n "${2:-}" ]; then
+        _display="$(printf '%s\n' "$_stdin" | cut -f"$2")"
+    else
+        _display="$_stdin"
+    fi
+    if [ "$menu_program" = "plain" ]; then
+        _n="$(printf '%s\n' "$_display" | plain_menu "$1")"
+        [ -z "$_n" ] && return 1
+        printf '%s\n' "$_stdin" | sed -n "${_n}p"
+        return 0
+    fi
+    _sel="$(printf '%s\n' "$_display" | nl -w 2 -s ') ' | menu "$1")"
+    [ -z "$_sel" ] && return 1
+    _n="$(printf '%s\n' "$_sel" | sed -nE 's/^ *([0-9]+)\).*/\1/p')"
+    [ -z "$_n" ] && return 1
+    printf '%s\n' "$_stdin" | sed -n "${_n}p"
+}
+
+# PARSERS: SEARCH
+
+# Search JSON is flat: {"totalPages":N,"data":[{...},{...}]}
+# Output: type<TAB>slug<TAB>title<TAB>year<TAB>rating<TAB>season<TAB>episode<TAB>display
+parse_search_json() {
+    tr -d '\n' |
+        sed 's/},{/}\
+{/g' |
+        { cat; printf '\n'; } |
+        while IFS= read -r _rec; do
+            [ -z "$_rec" ] && continue
+            _type="$(printf '%s' "$_rec" | json_str_field type)"
+            _slug="$(printf '%s' "$_rec" | json_str_field slug)"
+            _title="$(printf '%s' "$_rec" | json_str_field title)"
+            _year="$(printf '%s' "$_rec" | json_num_field year)"
+            _rating="$(printf '%s' "$_rec" | json_num_field rating)"
+            _season="$(printf '%s' "$_rec" | json_str_field season)"
+            [ -z "$_season" ] && _season="$(printf '%s' "$_rec" | json_num_field season)"
+            _episode="$(printf '%s' "$_rec" | json_str_field episode)"
+            [ -z "$_episode" ] && _episode="$(printf '%s' "$_rec" | json_num_field episode)"
+            [ -z "$_slug" ] && continue
+            _display="$_title"
+            case "$_title" in
+                *"($_year)"*) ;;
+                *) [ -n "$_year" ] && _display="$_display ($_year)" ;;
+            esac
+            if [ "$_type" = "series" ]; then
+                case "$_title" in
+                    *Series*) _display="$_display [S$_season E$_episode]" ;;
+                    *)
+                        _display="$_display [Series"
+                        [ -n "$_season" ] && _display="$_display S$_season"
+                        [ -n "$_episode" ] && _display="$_display E$_episode"
+                        _display="$_display]"
+                        ;;
+                esac
+            fi
+            [ -n "$_rating" ] && [ "$_rating" != "0" ] && _display="$_display [$_rating]"
+            printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+                "$_type" "$_slug" "$_title" "$_year" "$_rating" "$_season" "$_episode" "$_display"
+        done
+}
+
+discover_search_base() {
+    _search_page="$(fetch "$site/search")" || return 1
+    _base="$(printf '%s' "$_search_page" |
+        grep -oE "data-search_url='[^']+'" | head -n 1 | cut -d"'" -f2)"
+    [ -n "$_base" ] || return 1
+    printf '%s\n' "${_base%/}"
+}
+
+search() {
+    if [ -z "$search_base" ]; then
+        search_base="$(discover_search_base)" || search_base="https://gudangvape.com"
+    fi
+    "$curl_exe" -fsSL --max-time 30 -A "$user_agent" -e "$search_referer" \
+        -H 'Accept: application/json' \
+        -G "$search_base/search.php" \
+        --data-urlencode "s=$1" \
+        --data-urlencode "page=$page" || return 1
+}
+
+# PARSERS: DETAIL
+
+parse_detail_title() {
+    grep -oE '<h1[^>]*>[^<]*</h1>' | head -n 1 | strip_tags | decode_entities
+}
+
+parse_detail_year() {
+    sed -nE 's/.*\(([0-9]{4})\).*/\1/p' | head -n 1
+}
+
+parse_detail_rating() {
+    _r="$(grep -oE 'class="rating-number"[^>]*>[0-9.]+' | head -n 1 | grep -oE '[0-9.]+$')"
+    if [ -z "$_r" ]; then
+        _r="$(grep -oE 'itemprop="ratingValue"[^>]*>[0-9.]+' | head -n 1 | grep -oE '[0-9.]+$')"
+    fi
+    printf '%s\n' "$_r"
+}
+
+parse_detail_synopsis() {
+    sed 's/</\n</g' |
+        sed -n '/<div class="synopsis/,/<\/div>/p' |
+        strip_tags | decode_entities |
+        tr '\n' ' ' |
+        sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+
+parse_detail_quality() {
+    grep -oE 'label label-[A-Za-z0-9]+' | head -n 1 | sed 's/.*label-//'
+}
+
+parse_detail_genres() {
+    sed 's/</\n</g' |
+        sed -n '/<div class="tag-list"/,/<\/div>/p' |
+        grep -oE '<a href="/genre/[^"]+"[^>]*>[^<]+' |
+        sed -E 's/.*>//' |
+        awk 'NR == 1 { printf "%s", $0; next } { printf ", %s", $0 } END { if (NR) print "" }'
+}
+
+parse_detail_country() {
+    sed 's/</\n</g' |
+        sed -n '/<div class="tag-list"/,/<\/div>/p' |
+        grep -oE '<a href="/country/[^"]+"[^>]*>[^<]+' |
+        sed -E 's/.*>//' |
+        head -n 1
+}
+
+# The series page embeds every episode in a JSON script tag.
+parse_season_data() {
+    grep -oE '<script[^>]*id="season-data"[^>]*>[^<]*</script>' |
+        head -n 1 |
+        sed -E 's/^<script[^>]*>//; s/<\/script>$//'
+}
+
+# Output: season<TAB>episode<TAB>slug<TAB>title
+parse_episode_json() {
+    tr -d '\n' |
+        sed 's/},{/}\
+{/g' |
+        { cat; printf '\n'; } |
+        while IFS= read -r _rec; do
+            [ -z "$_rec" ] && continue
+            _s="$(printf '%s' "$_rec" | json_num_field s)"
+            _no="$(printf '%s' "$_rec" | json_num_field episode_no)"
+            _ep_slug="$(printf '%s' "$_rec" | json_str_field slug)"
+            _ep_title="$(printf '%s' "$_rec" | json_str_field title)"
+            [ -z "$_ep_slug" ] && continue
+            printf '%s\t%s\t%s\t%s\n' "$_s" "$_no" "$_ep_slug" "$_ep_title"
+        done
+}
+
+# PARSERS: PLAYER
+
+parse_player_iframe() {
+    _want="${1:-p2p}"
+    _src=""
+    if [ "$_want" != "p2p" ]; then
+        _src="$(grep -oE "data-url=\"[^\"]+\"[^>]*data-server=\"$_want\"" | head -n 1 |
+            grep -oE 'data-url="[^"]+"' | head -n 1 | sed 's/data-url="//; s/"$//')"
+    fi
+    if [ -z "$_src" ]; then
+        _src="$(grep -oE '<iframe[^>]*id="main-player"[^>]*>' | head -n 1 |
+            grep -oE 'src="[^"]+"' | head -n 1 | sed 's/src="//; s/"$//')"
+    fi
+    if [ -z "$_src" ]; then
+        _src="$(grep -oE 'https://videonode\.de/iframe3/[^"'"'"' <>]+' | head -n 1)"
+    fi
+    printf '%s\n' "$_src" | decode_entities
+}
+
+parse_player_host() {
+    sed -E 's#.*/iframe3/([^/]+)/.*#\1#'
+}
+
+parse_player_id() {
+    sed -E 's#.*/iframe3/[^/]+/([^?]+).*#\1#'
+}
+
+parse_embed_url() {
+    json_str_field embedUrl
+}
+
+parse_file_url() {
+    json_str_field fileUrl
+}
+
+# PARSERS: BROWSE LISTS
+
+# Output the same shape as parse_search_json, with type "unknown".
+parse_list_html() {
+    tr -d '\n' |
+        sed 's#<article#\n<article#g; s#</article>#</article>\n#g' |
+        while IFS= read -r _art; do
+            [ -z "$_art" ] && continue
+            case "$_art" in
+                *'<article'*) ;;
+                *) continue ;;
+            esac
+            _href="$(printf '%s' "$_art" | grep -oE 'href="/[^"]+"' | head -n 1 | sed 's/href="//; s/"$//')"
+            [ -z "$_href" ] && continue
+            _slug="${_href#/}"
+            _title="$(printf '%s' "$_art" | grep -oE '<h3 class="poster-title"[^>]*>[^<]*</h3>' |
+                head -n 1 | strip_tags | decode_entities)"
+            [ -z "$_title" ] && _title="$(printf '%s' "$_art" | grep -oE 'alt="[^"]+"' |
+                head -n 1 | sed 's/alt="//; s/"$//' | decode_entities)"
+            _year="$(printf '%s' "$_art" | grep -oE '<span class="year"[^>]*>[0-9]{4}' |
+                head -n 1 | grep -oE '[0-9]{4}')"
+            _rating="$(printf '%s' "$_art" | grep -oE 'itemprop="ratingValue"[^>]*>[0-9.]+' |
+                head -n 1 | grep -oE '[0-9.]+$')"
+            _quality="$(printf '%s' "$_art" | grep -oE 'label label-[A-Za-z0-9]+' |
+                head -n 1 | sed 's/.*label-//')"
+            _display="$_title"
+            [ -n "$_year" ] && _display="$_display ($_year)"
+            [ -n "$_quality" ] && _display="$_display [$_quality]"
+            [ -n "$_rating" ] && [ "$_rating" != "0" ] && _display="$_display [$_rating]"
+            printf 'unknown\t%s\t%s\t%s\t%s\t\t\t%s\n' \
+                "$_slug" "$_title" "$_year" "$_rating" "$_display"
+        done
+}
+
+# RESOLVE
+
+resolve_video() {
+    _iframe="$1"
+    _host="$(printf '%s' "$_iframe" | parse_player_host)"
+    _id="$(printf '%s' "$_iframe" | parse_player_id)"
+    [ -n "$_host" ] && [ -n "$_id" ] || return 1
+    _origin="$(url_origin "$_iframe")"
+    _api="$("$curl_exe" -fsSL --max-time 25 -A "$user_agent" -e "$_iframe" \
+        -X POST --data "host=$_host&id=$_id" "$_origin/api.php")" || return 1
+    _embed="$(printf '%s' "$_api" | parse_embed_url)"
+    [ -n "$_embed" ] || return 1
+    _embed_origin="$(url_origin "$_embed")"
+    _embed_slug="$(printf '%s' "$_embed" | sed -E 's#^https?://[^/]+/([^?]+).*#\1#')"
+    _verify="$("$curl_exe" -fsSL --max-time 25 -A "$user_agent" -e "$_embed" \
+        "$_embed_origin/verify/$_embed_slug")" || return 1
+    _file="$(printf '%s' "$_verify" | parse_file_url)"
+    [ -n "$_file" ] || return 1
+    printf '%s\n' "$_file"
+}
+
+# PLAYBACK
+
+play_video() {
+    _video="$1"
+    _play_title="$2"
+    if [ "$debug" = 1 ]; then
+        printf 'Video: %s\n' "$_video"
+        return 0
+    fi
+    if [ "$download" = 1 ]; then
+        _name="$(printf '%s' "$_play_title" | tr '<>:"/\\|?*' '_')"
+        mkdir -p "$download_dir" || return 1
+        if command -v yt-dlp >/dev/null 2>&1; then
+            yt-dlp --user-agent "$user_agent" --referer "$referer" \
+                -o "$download_dir/$_name.mp4" "$_video" || return 1
+        else
+            "$curl_exe" -fsSL -A "$user_agent" -e "$referer" \
+                -o "$download_dir/$_name.mp4" "$_video" || return 1
+        fi
+        info "Downloaded: $download_dir/$_name.mp4"
+        return 0
+    fi
+    case "$player_function" in
+        android_mpv) android_mpv_play ;;
+        android_vlc) android_vlc_play ;;
+        *vlc*)
+            # shellcheck disable=SC2086
+            nohup "$player_function" --http-referrer="$referer" \
+                --http-user-agent="$user_agent" --play-and-exit \
+                --meta-title="$_play_title" $player_extra_flags \
+                "$_video" >/dev/null 2>&1 &
+            ;;
+        *)
+            if [ "$no_detach" = 1 ]; then
+                # shellcheck disable=SC2086
+                "$player_function" --user-agent="$user_agent" --referrer="$referer" \
+                    --ytdl=no --force-media-title="$_play_title" \
+                    $player_extra_flags "$_video"
+            else
+                # shellcheck disable=SC2086
+                nohup "$player_function" --user-agent="$user_agent" --referrer="$referer" \
+                    --ytdl=no --force-media-title="$_play_title" \
+                    $player_extra_flags "$_video" >/dev/null 2>&1 &
+            fi
+            ;;
+    esac
+}
+
+# HISTORY
+
+history_set() {
+    mkdir -p "$state_dir" || return 1
+    [ -f "$histfile" ] || : >"$histfile"
+    _new="${histfile}.new"
+    awk -F '\t' -v OFS='\t' -v t="$1" -v s="$2" -v n="$3" -v se="$4" -v ep="$5" '
+        $1 == t && $2 == s { print t, s, n, se, ep; found = 1; next }
+        { print }
+        END { if (!found) print t, s, n, se, ep }
+    ' "$histfile" >"$_new" && mv "$_new" "$histfile"
+}
+
+history_list() {
+    [ -f "$histfile" ] || return 1
+    awk -F '\t' '{
+        label = $3
+        if ($1 == "series") label = label " S" $4 "E" $5
+        print $1 "\t" $2 "\t" $3 "\t" $4 "\t" $5 "\t" label
+    }' "$histfile" | tail -n 20
+}
+
+# SELECTION
+
+load_search() {
+    if [ -z "$query" ]; then
+        printf '\033[1mSearch\033[0m Movie/Series: ' >&2
+        IFS= read -r query
+    fi
+    query="$(normalize_query "$query")"
+    [ -z "$query" ] && die "No query given"
+    _results="$(search "$query")" || die "Search failed"
+    _list="$(printf '%s' "$_results" | parse_search_json)"
+    [ -z "$_list" ] && die "No results found"
+    if [ -n "$index" ]; then
+        _sel="$(printf '%s\n' "$_list" | sed -n "${index}p")"
+    else
+        _sel="$(printf '%s\n' "$_list" | nth "$(menu_label "Select" "title: ")" 8)"
+    fi
+    [ -z "$_sel" ] && die "Invalid selection"
+    slug="$(printf '%s' "$_sel" | cut -f2)"
+    _sel_type="$(printf '%s' "$_sel" | cut -f1)"
+    _sel_title="$(printf '%s' "$_sel" | cut -f3)"
+    [ -n "$_sel_title" ] && info "Selected: $_sel_title"
+    [ "$_sel_type" = "series" ] && _want_series=1 || _want_series=0
+}
+
+load_browse() {
+    case "$1" in
+        latest) _url="$site/latest" ;;
+        popular) _url="$site/populer" ;;
+        rating) _url="$site/rating" ;;
+        series) _url="$series_site/latest" ;;
+        *) die "Unknown browse list: $1" ;;
+    esac
+    if [ "$page" -gt 1 ]; then
+        case "$_url" in
+            */) _url="${_url}page/$page" ;;
+            *) _url="$_url/page/$page" ;;
+        esac
+    fi
+    fetch_page "$_url" || die "Could not load $1"
+    _list="$(printf '%s' "$_page" | parse_list_html)"
+    [ -z "$_list" ] && die "No titles found"
+    if [ -n "$index" ]; then
+        _sel="$(printf '%s\n' "$_list" | sed -n "${index}p")"
+    else
+        _sel="$(printf '%s\n' "$_list" | nth "$(menu_label "Select" "title: ")" 8)"
+    fi
+    [ -z "$_sel" ] && die "Invalid selection"
+    slug="$(printf '%s' "$_sel" | cut -f2)"
+    _sel_title="$(printf '%s' "$_sel" | cut -f3)"
+    [ -n "$_sel_title" ] && info "Selected: $_sel_title"
+    _want_series=0
+}
+
+load_continue() {
+    _list="$(history_list)" || die "No history yet"
+    [ -z "$_list" ] && die "No history yet"
+    if [ -n "$index" ]; then
+        _sel="$(printf '%s\n' "$_list" | sed -n "${index}p")"
+    else
+        _sel="$(printf '%s\n' "$_list" | nth "$(menu_label "Continue" "watching: ")" 6)"
+    fi
+    [ -z "$_sel" ] && die "Invalid selection"
+    _want_series=0
+    _type="$(printf '%s' "$_sel" | cut -f1)"
+    slug="$(printf '%s' "$_sel" | cut -f2)"
+    _sel_title="$(printf '%s' "$_sel" | cut -f3)"
+    season="$(printf '%s' "$_sel" | cut -f4)"
+    episode="$(printf '%s' "$_sel" | cut -f5)"
+    [ "$_type" = "series" ] && _want_series=1
+}
+
+# Load detail metadata and decide movie vs series.
+load_detail() {
+    fetch_page "$site/$slug" || die "Could not load $slug"
+    if printf '%s' "$_page" | grep -q 'Mengalihkan ke nontondrama'; then
+        fetch_page "$series_site/$slug" || die "Could not load $slug from $series_site"
+    fi
+    _detail_url="$_page_url"
+    _detail_body="$_page"
+    _detail_title="$(printf '%s' "$_detail_body" | parse_detail_title)"
+    [ -z "$_detail_title" ] && _detail_title="$slug"
+    _detail_year="$(printf '%s' "$_detail_title" | parse_detail_year)"
+    _detail_rating="$(printf '%s' "$_detail_body" | parse_detail_rating)"
+    _detail_genres="$(printf '%s' "$_detail_body" | parse_detail_genres)"
+    _detail_country="$(printf '%s' "$_detail_body" | parse_detail_country)"
+    _detail_quality="$(printf '%s' "$_detail_body" | parse_detail_quality)"
+    _detail_synopsis="$(printf '%s' "$_detail_body" | parse_detail_synopsis)"
+    _is_series=0
+    printf '%s' "$_detail_body" | grep -q 'id="season-data"' && _is_series=1
+}
+
+show_detail() {
+    printf '\033[1m%s\033[0m\n' "$_detail_title"
+    _meta=""
+    [ -n "$_detail_year" ] && _meta="$_detail_year"
+    [ -n "$_detail_quality" ] && _meta="${_meta:+$_meta }[$_detail_quality]"
+    [ -n "$_detail_rating" ] && _meta="${_meta:+$_meta }[$_detail_rating]"
+    [ -n "$_detail_country" ] && _meta="${_meta:+$_meta }$_detail_country"
+    [ -n "$_detail_genres" ] && _meta="${_meta:+$_meta }- $_detail_genres"
+    [ -n "$_meta" ] && printf '%s\n' "$_meta"
+    [ -n "$_detail_synopsis" ] && printf '%s\n' "$_detail_synopsis"
+}
+
+load_episodes() {
+    _episodes="$(printf '%s' "$_detail_body" | parse_season_data | parse_episode_json)"
+    [ -z "$_episodes" ] && die "No episodes found"
+    _seasons="$(printf '%s\n' "$_episodes" | cut -f1 | sort -n -u)"
+    if [ -z "$season" ]; then
+        if [ "$(printf '%s\n' "$_seasons" | wc -l | tr -d '[:space:]')" -gt 1 ]; then
+            season="$(printf '%s\n' "$_seasons" | nth "$(menu_label "Select" "season: ")")"
+        else
+            season="$(printf '%s\n' "$_seasons" | head -n 1)"
+        fi
+    fi
+    _eps="$(printf '%s\n' "$_episodes" | awk -F '\t' -v s="$season" '$1 == s')"
+    [ -z "$_eps" ] && die "Season $season not found"
+    _ep_display="$(printf '%s\n' "$_eps" | awk -F '\t' '{ printf "%s\t%s\tE%s %s\n", $1, $2, $2, $4 }')"
+    if [ -z "$episode" ]; then
+        _sel="$(printf '%s\n' "$_ep_display" | nth "$(menu_label "Select" "episode: ")" 3)"
+        [ -z "$_sel" ] && die "Invalid episode selection"
+        episode="$(printf '%s' "$_sel" | cut -f2)"
+    fi
+    _ep_slug="$(printf '%s\n' "$_eps" | awk -F '\t' -v n="$episode" '$2 == n { print $3; exit }')"
+    [ -z "$_ep_slug" ] && die "Episode $episode not found"
+    _series_origin="$(url_origin "$_detail_url")"
+    _play_url="$_series_origin/$_ep_slug"
+    _play_title="$_detail_title S${season}E${episode}"
+    _history_type="series"
+}
+
+load_movie() {
+    _play_url="$_detail_url"
+    _play_title="$_detail_title"
+    _history_type="movie"
+    season=""
+    episode=""
+}
+
+play_current() {
+    fetch_page "$_play_url" || die "Could not load $_play_url"
+    _iframe="$(printf '%s' "$_page" | parse_player_iframe "$server")"
+    [ -z "$_iframe" ] && die "No player found on this page"
+    info "Resolving stream..."
+    _video="$(resolve_video "$_iframe")" || _video=""
+    if [ -z "$_video" ] && [ "$server" != "p2p" ]; then
+        warn "$server server failed; falling back to p2p"
+        _iframe="$(printf '%s' "$_page" | parse_player_iframe p2p)"
+        _video="$(resolve_video "$_iframe")" || _video=""
+    fi
+    [ -z "$_video" ] && die "Could not resolve a playable stream"
+    video_ok "$_video" || warn "Stream probe failed; trying anyway"
+    info "Playing $_play_title"
+    play_video "$_video" "$_play_title"
+    history_set "$_history_type" "$slug" "$_detail_title" "$season" "$episode"
+}
+
+post_play_menu() {
+    [ "$debug" = 1 ] && return 0
+    [ "$download" = 1 ] && return 0
+    [ "$_history_type" = "movie" ] && return 0
+    while :; do
+        _cmd="$(printf 'next\nreplay\nselect\nquit' | nth "$(menu_label "Playing" "$_play_title... ")")"
+        case "$_cmd" in
+            next)
+                _next="$(printf '%s\n' "$_eps" | awk -F '\t' -v n="$episode" '
+                    $2 == n { getline; if ($0 != "") { print $2; exit } }
+                ')"
+                [ -z "$_next" ] && die "Already on the last episode"
+                episode="$_next"
+                _ep_slug="$(printf '%s\n' "$_eps" | awk -F '\t' -v n="$episode" '$2 == n { print $3; exit }')"
+                _play_url="$_series_origin/$_ep_slug"
+                _play_title="$_detail_title S${season}E${episode}"
+                play_current
+                ;;
+            replay) play_current ;;
+            select)
+                _sel="$(printf '%s\n' "$_ep_display" | nth "$(menu_label "Select" "episode: ")" 3)"
+                [ -z "$_sel" ] && continue
+                episode="$(printf '%s' "$_sel" | cut -f2)"
+                _ep_slug="$(printf '%s\n' "$_eps" | awk -F '\t' -v n="$episode" '$2 == n { print $3; exit }')"
+                _play_url="$_series_origin/$_ep_slug"
+                _play_title="$_detail_title S${season}E${episode}"
+                play_current
+                ;;
+            *) break ;;
+        esac
+    done
+}
+
+# HELP
+
+help_info() {
+    cat <<EOF
+lk21-cli $version_number - search, browse, and stream from lk21.de
+
+Usage:
+  lk21-cli [options] [query]
+  lk21-cli search [options] <query>
+  lk21-cli latest|popular|rating|series [options]
+  lk21-cli play [options] <slug>
+  lk21-cli continue [options]
+
+Options:
+  -p, --page N        result/page number (default: 1)
+  -s, --season N      season number for series
+  -e, --episode N     episode number for series
+  -S, --select-nth N  pick the Nth result without a menu
+  --server NAME       player server: p2p (default), cast, hydrax
+  --vlc               use VLC instead of mpv
+  --player NAME       player command (mpv, vlc, ffplay, ...)
+  --download          download the stream with yt-dlp/curl
+  --debug             print the resolved stream URL only
+  --no-detach         run the player in the foreground
+  -c, --continue      resume from history
+  -h, --help          show this help
+  -V, --version       show version
+
+Examples:
+  lk21-cli "avengers endgame"
+  lk21-cli latest
+  lk21-cli series --page 2
+  lk21-cli play avengers-endgame-2019
+  lk21-cli play queen-of-tears-2024 -s 1 -e 3
+  lk21-cli -c
+
+Environment:
+  LK21_SITE         main site (default: https://lk21.de)
+  LK21_SEARCH_BASE  search API (default: auto-discovered)
+  LK21_SERIES_SITE  series listing (default: https://dramamu.lk21.de)
+  LK21_PLAYER       player command
+  LK21_PLAYER_FLAGS extra player flags
+  LK21_MENU         fzf, rofi, dmenu, or plain
+  LK21_STATE_DIR    history directory
+EOF
+    exit 0
+}
+
+parse_args() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            search | latest | popular | rating | series | play | continue)
+                command="$1"
+                ;;
+            -p | --page)
+                [ $# -lt 2 ] && die "missing argument for $1"
+                page="$2"
+                shift
+                ;;
+            -s | --season)
+                [ $# -lt 2 ] && die "missing argument for $1"
+                season="$2"
+                shift
+                ;;
+            -e | --episode)
+                [ $# -lt 2 ] && die "missing argument for $1"
+                episode="$2"
+                shift
+                ;;
+            -S | --select-nth)
+                [ $# -lt 2 ] && die "missing argument for $1"
+                index="$2"
+                shift
+                ;;
+            --server)
+                [ $# -lt 2 ] && die "missing argument for $1"
+                server="$2"
+                shift
+                ;;
+            --vlc) player_function=vlc ;;
+            --player)
+                [ $# -lt 2 ] && die "missing argument for $1"
+                player_function="$2"
+                shift
+                ;;
+            --download) download=1 ;;
+            --debug) debug=1 ;;
+            --no-detach) no_detach=1 ;;
+            -c | --continue) command=continue ;;
+            -h | --help) help_info ;;
+            -V | --version)
+                printf '%s\n' "$version_number"
+                exit 0
+                ;;
+            --)
+                shift
+                query="${query:+$query }$*"
+                break
+                ;;
+            -*) die "Unknown option: $1" ;;
+            *)
+                if [ -z "$command" ] && [ -z "$query" ]; then
+                    query="$1"
+                elif [ "$command" = "play" ] && [ -z "$slug" ]; then
+                    slug="$1"
+                else
+                    query="${query:+$query }$1"
+                fi
+                ;;
+        esac
+        shift
+    done
+}
+
+main() {
+    parse_args "$@"
+
+    if [ -z "$menu_program" ]; then
+        if command -v fzf >/dev/null 2>&1; then
+            menu_program=fzf
+        elif command -v rofi >/dev/null 2>&1; then
+            menu_program=rofi
+        elif command -v dmenu >/dev/null 2>&1; then
+            menu_program=dmenu
+        else
+            menu_program=plain
+        fi
+    fi
+
+    tmpdir="$(mktemp -d 2>/dev/null || mktemp -d -t lk21-cli)" || die "Could not create temp dir"
+    trap cleanup 0
+
+    dep_ch "$curl_exe"
+
+    if [ "$debug" = 0 ] && [ "$download" = 0 ]; then
+        if is_android; then
+            player_function="$(android_player_for "$player_function")"
+        elif [ -z "$player_function" ]; then
+            player_function="$(dep_ch_failover "mpv,vlc")" ||
+                die "No player found. Looked for mpv and vlc."
+        fi
+        case "$player_function" in
+            android_mpv | android_vlc)
+                command -v am >/dev/null 2>&1 ||
+                    die "Program am not found. On Android 14 install termux-am: pkg install termux-am"
+                warn "Player checking is disabled on Android; install the mpv or VLC APK."
+                ;;
+            *) dep_ch "$player_function" ;;
+        esac
+    fi
+    trap 'android_cleanup; cleanup; exit 1' INT HUP TERM
+
+    case "$command" in
+        latest | popular | rating | series) load_browse "$command" ;;
+        play)
+            [ -z "$slug" ] && die "Missing slug. Usage: lk21-cli play <slug>"
+            ;;
+        continue) load_continue ;;
+        search)
+            load_search
+            ;;
+        "")
+            if [ -n "$query" ]; then
+                load_search
+            else
+                load_search
+            fi
+            ;;
+    esac
+
+    if [ -z "$slug" ]; then
+        die "No title selected"
+    fi
+
+    load_detail
+    show_detail
+
+    if [ "$_is_series" = 1 ]; then
+        load_episodes
+    else
+        load_movie
+    fi
+
+    play_current
+    post_play_menu
+}
+
+# Sourced by the test runner: define functions, do not run.
+if [ "${LK21_CLI_LIB:-0}" != 1 ]; then
+    main "$@"
+fi

@@ -1,0 +1,6 @@
+*.mp4
+*.mkv
+*.webm
+*.part
+*.ytdl
+tests/fixtures/history.tmp
