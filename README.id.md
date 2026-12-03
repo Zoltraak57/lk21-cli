@@ -1,126 +1,305 @@
-# lk21-cli
+<p align=center>
+<br>
+<a href="https://github.com/Zoltraak57/lk21-cli/pulls"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg"></a>
+<a href="#tier-1-linux-macos-android"><img src="https://img.shields.io/badge/os-linux-brightgreen"></a>
+<a href="#tier-1-linux-macos-android"><img src="https://img.shields.io/badge/os-mac-brightgreen"></a>
+<a href="#tier-1-linux-macos-android"><img src="https://img.shields.io/badge/os-android-yellow"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue"></a>
+<br>
+</p>
 
-Cari, jelajahi, dan tonton film atau series dari [lk21.de](https://lk21.de) langsung di terminal.
+<p align=center>
+<a href="README.md">English</a> · <b>Bahasa Indonesia</b>
+</p>
 
-`lk21-cli` adalah skrip POSIX `sh` kecil. Skrip ini mengambil link HLS asli lalu menyerahkannya ke `mpv` atau `vlc`, jadi tidak perlu browser, tidak ada iklan, dan tidak ada pop-up.
+<p align=center>
+Saudara dari <a href="https://github.com/Zoltraak57/ani-id-cli">ani-id-cli</a> · Dirawat oleh <a href="https://github.com/Zoltraak57">Zoltraak57</a>
+</p>
 
-```
-$ lk21-cli "queen of tears"
- 1) Queen of Tears (2024) - Series (2024) [Series S1 E16] [9.1]
- 2) Queen of Divorce (2024) - Series (2024) [Series S1 E12] [8.9]
+<h3 align="center">
+CLI shell untuk mencari, menjelajahi, dan menonton film serta series dari <a href="https://lk21.de">lk21.de</a> langsung di terminal.
+</h3>
+
+<h1 align="center">
+Pratinjau
+</h1>
+
+```console
+$ lk21-cli "batman"
+ 1) Batman: Knightfall - Part 1: Knightfall (2026) [8.2]
+ 2) The Batman Superman Movie: World's Finest (1997) [7.4]
+ 3) Batman: The Movie (1966) [6.5]
  ...
+Select title: 1
+Batman: Knightfall - Part 1: Knightfall (2026)
+2026 [HD] [8.2] United States - Animation, Action, Adventure
+Resolving stream...
+Playing Batman: Knightfall - Part 1: Knightfall (2026)
 ```
 
-## Kenapa lk21.de?
+Monokrom sejak awal: hanya putih dan tebal, tanpa warna ramai, tanpa URL di
+menu pilihan.
 
-Target awalnya adalah Idlix (`z3.idlixku.com`). Katalognya bisa dibaca lewat API, tetapi pemutarnya dilindungi Cloudflare Turnstile: player meminta token captcha sebelum memberi sesi, sehingga klien terminal tidak bisa mengambil URL video. lk21.de memakai player HTML biasa dan URL HLS yang bisa diverifikasi, jadi pemutaran penuh dari terminal bisa dilakukan.
+## Daftar Isi
 
-Proyek ini tidak berafiliasi dengan lk21, Idlix, atau penyedia konten mana pun.
+- [Kalau ada error](#kalau-ada-error)
+- [Install](#install)
+  - [Tier 1: Linux, macOS, Android](#tier-1-linux-macos-android)
+  - [Dari source](#dari-source)
+- [Uninstall](#uninstall)
+- [Dependensi](#dependensi)
+- [Penggunaan](#penggunaan)
+- [Cara kerjanya](#cara-kerjanya)
+- [FAQ](#faq)
+- [Maintainer](#maintainer)
+- [Kontribusi](#kontribusi)
+- [Lisensi](#lisensi)
+- [Disclaimer](#disclaimer)
 
-## Fitur
+## Kalau ada error
 
-- Cari film dan series dari terminal.
-- Jelajahi film terbaru, terpopuler, rating tertinggi, dan series terbaru.
-- Pilih season dan episode untuk series.
-- Putar langsung dengan `mpv`, `vlc`, atau intent Android di Termux.
-- Lanjutkan dari riwayat (`-c`).
-- Unduh opsional dengan `yt-dlp` (atau `curl`).
-- Tetap jalan tanpa `fzf`: ada menu angka bawaan.
-- Tampilan monokrom. Tanpa warna ramai, tanpa URL di menu pilihan.
+Kalau video gagal diputar, coba ulangi perintahnya. Situs merotasi token
+player, dan permintaan kedua biasanya berhasil.
 
-## Kebutuhan
-
-Wajib:
-
-- `curl`
-- `mpv` atau `vlc`
-
-Disarankan:
-
-- `fzf` untuk menu fuzzy
-- `yt-dlp` untuk `--download`
-
-Menu alternatif: `rofi`, `dmenu`.
-
-### Termux
+Untuk melihat URL yang dipilih:
 
 ```sh
-pkg install curl fzf mpv
+lk21-cli --debug "avengers endgame"
 ```
 
-Di Android 14, pasang `termux-am` kalau player tidak terbuka:
+Kalau server non-default gagal, klien sudah otomatis kembali ke `p2p`:
 
 ```sh
-pkg install termux-am
+lk21-cli --server cast "avengers endgame"
 ```
 
-## Pasang
+Kalau masih bermasalah, pastikan sudah versi terbaru:
+
+```sh
+git pull
+```
+
+Lalu buka [issue](https://github.com/Zoltraak57/lk21-cli/issues) dengan output
+`--debug` dan judul yang gagal.
+
+## Install
+
+### Tier 1: Linux, macOS, Android
+
+*Platform yang didukung dan diuji.*
+
+<details><summary><b>Linux</b></summary>
+
+Pasang dependensi lewat package manager, misalnya di Debian/Ubuntu:
+
+```sh
+sudo apt install curl fzf mpv yt-dlp
+```
+
+Lalu pasang CLI-nya:
 
 ```sh
 git clone https://github.com/Zoltraak57/lk21-cli.git
 cd lk21-cli
-make install
-```
-
-Prefix bawaan `/usr/local`. Untuk memasang ke folder rumah tanpa root:
-
-```sh
 make install PREFIX="$HOME/.local"
 ```
 
-Atau salin manual:
+Pastikan `~/.local/bin` ada di `PATH`. Tanpa root, ini juga cukup:
 
 ```sh
-install -m 755 lk21-cli "$HOME/.local/bin/lk21-cli"
+install -Dm755 lk21-cli "$HOME/.local/bin/lk21-cli"
 ```
 
-## Pemakaian
+</details>
+
+<details><summary><b>macOS</b></summary>
+
+Pasang dependensi dengan Homebrew:
 
 ```sh
-lk21-cli                          # tanya kata kunci
-lk21-cli "avengers endgame"       # cari lalu pilih
-lk21-cli search batman -p 2       # hasil pencarian halaman 2
-lk21-cli latest                   # film terbaru
-lk21-cli popular                  # film populer
-lk21-cli rating                   # rating tertinggi
-lk21-cli series                   # series terbaru
+brew install curl fzf mpv yt-dlp
+```
+
+Lalu pasang CLI dari source:
+
+```sh
+git clone https://github.com/Zoltraak57/lk21-cli.git
+cd lk21-cli
+make install PREFIX="$HOME/.local"
+```
+
+Pastikan `~/.local/bin` ada di `PATH`.
+
+</details>
+
+<details><summary><b>Android (Termux)</b></summary>
+
+Pasang Termux, lalu:
+
+```sh
+pkg up -y
+pkg install curl fzf mpv yt-dlp termux-am git
+```
+
+Pasang CLI-nya:
+
+```sh
+git clone https://github.com/Zoltraak57/lk21-cli.git
+cd lk21-cli
+make install PREFIX="$PREFIX"
+```
+
+Di Android 14, `termux-am` wajib supaya perintah `am` bisa membuka aplikasi
+lain.
+
+#### Player
+
+Pakai APK **mpv** atau **VLC** dari Play Store/F-Droid, bukan paket `mpv` dari
+repo Termux. Termux tidak bisa melihat APK, jadi pengecekan player otomatis
+dilewati dan CLI hanya menampilkan peringatan.
+
+Untuk mpv:
+
+- Jalankan `termux-setup-storage` dan izinkan akses penyimpanan.
+- Buka **MPV → Settings → Advanced → mpv.conf**, lalu tambahkan:
+
+  ```txt
+  include="/storage/emulated/0/mpv/mpv.config.mp4"
+  ```
+
+- Izinkan akses penyimpanan (foto/video di Android baru) untuk Termux dan mpv.
+
+CLI menulis referrer dan User-Agent ke file itu sebelum memutar, karena
+mpv-android tidak menerima opsi playback lewat intent.
+
+VLC tidak perlu config tambahan; pilih dengan:
+
+```sh
+lk21-cli --vlc "avengers endgame"
+```
+
+</details>
+
+### Dari source
+
+Cocok untuk distro lain atau kalau ingin versi terbaru. Pasang dulu
+[dependensi](#dependensi).
+
+```sh
+git clone https://github.com/Zoltraak57/lk21-cli.git
+cd lk21-cli
+make install PREFIX="$HOME/.local"
+```
+
+Atau salin skripnya manual:
+
+```sh
+install -Dm755 lk21-cli "$HOME/.local/bin/lk21-cli"
+```
+
+## Uninstall
+
+<details>
+
+- Dipasang dengan `make`:
+
+  ```sh
+  make uninstall PREFIX="$HOME/.local"
+  ```
+
+- Manual:
+
+  ```sh
+  rm -f ~/.local/bin/lk21-cli
+  ```
+
+- Termux:
+
+  ```sh
+  rm -f "$PREFIX/bin/lk21-cli"
+  ```
+
+Hapus riwayat tontonan:
+
+```sh
+rm -rf ~/.local/state/lk21-cli
+```
+
+</details>
+
+## Dependensi
+
+- `curl`
+- `sed`, `grep`, `awk`
+- `fzf` (atau `rofi`/`dmenu`; menu angka bawaan tetap tersedia)
+- `mpv` atau `vlc`
+- `yt-dlp` untuk unduhan (fallback ke `curl`)
+- `termux-am` di Android
+
+## Penggunaan
+
+```sh
+lk21-cli "avengers endgame"
+lk21-cli latest
+lk21-cli popular -p 2
+lk21-cli series
 lk21-cli play avengers-endgame-2019
 lk21-cli play queen-of-tears-2024 -s 1 -e 3
-lk21-cli -c                       # lanjutkan dari riwayat
+lk21-cli -c
+lk21-cli --debug "batman"
 ```
+
+Tanda kutip di judul dibuang otomatis, jadi `"Batman"` dan `Batman` sama-sama
+jalan. Spasi berlebih di query juga dirapikan.
 
 ### Opsi
 
 | Opsi | Keterangan |
 | --- | --- |
-| `-p, --page N` | Halaman hasil atau jelajah (bawaan: `1`) |
-| `-s, --season N` | Nomor season untuk series |
-| `-e, --episode N` | Nomor episode untuk series |
-| `-S, --select-nth N` | Pilih hasil ke-N tanpa menu |
-| `--server NAME` | Server player: `p2p` (bawaan), `cast`, `hydrax` |
-| `--vlc` | Pakai VLC, bukan mpv |
-| `--player NAME` | Perintah player (`mpv`, `vlc`, ...) |
+| `-p, --page <n>` | Halaman hasil atau jelajah (bawaan `1`) |
+| `-s, --season <n>` | Nomor season untuk series |
+| `-e, --episode <n>` | Nomor episode untuk series |
+| `-S, --select-nth <n>` | Pilih hasil ke-n tanpa menu |
+| `--server <p2p\|cast\|hydrax>` | Server player (bawaan `p2p`) |
+| `--vlc` | Pakai `vlc`, bukan `mpv` |
+| `--player <nama>` | Perintah player |
 | `--download` | Unduh stream, bukan memutar |
-| `--debug` | Cetak URL `.m3u8` hasil resolve saja |
+| `--debug` | Cetak URL `.m3u8` hasil resolve |
 | `--no-detach` | Jalankan player di depan (tidak di background) |
 | `-c, --continue` | Lanjutkan dari riwayat |
 | `-h, --help` | Bantuan |
 | `-V, --version` | Versi |
 
+Setelah episode diputar, menu menawarkan `next`, `replay`, `select`, dan
+`quit`.
+
+### Perintah
+
+| Perintah | Keterangan |
+| --- | --- |
+| `search <query>` | Cari film dan series |
+| `latest` | Film terbaru |
+| `popular` | Film populer |
+| `rating` | Film rating tertinggi |
+| `series` | Series terbaru |
+| `play <slug>` | Putar langsung dari slug |
+| `continue` | Lanjutkan dari riwayat |
+
 ### Variabel lingkungan
 
 | Variabel | Bawaan | Keterangan |
 | --- | --- | --- |
-| `LK21_SITE` | `https://lk21.de` | Situs utama |
-| `LK21_SEARCH_BASE` | otomatis | Basis API pencarian; dideteksi dari halaman search kalau kosong |
+| `LK21_SITE` | `https://lk21.de` | Domain sumber |
+| `LK21_SEARCH_BASE` | otomatis | API pencarian; dideteksi dari halaman search kalau kosong |
 | `LK21_SEARCH_REFERER` | `https://tv13.lk21official.cc/` | Referer yang diminta API pencarian |
 | `LK21_SERIES_SITE` | `https://dramamu.lk21.de` | Situs series |
 | `LK21_SERVER` | `p2p` | Server player: `p2p`, `cast`, `hydrax` |
-| `LK21_PLAYER` | otomatis | Perintah player |
-| `LK21_PLAYER_FLAGS` | kosong | Flag tambahan untuk player |
+| `LK21_PLAYER` | `mpv` lalu `vlc` | Player |
+| `LK21_PLAYER_FLAGS` | kosong | Argumen tambahan untuk player |
 | `LK21_MENU` | otomatis | `fzf`, `rofi`, `dmenu`, atau `plain` |
-| `LK21_STATE_DIR` | `$XDG_STATE_HOME/lk21-cli` | Folder riwayat |
+| `LK21_STATE_DIR` | `~/.local/state/lk21-cli` | Folder riwayat |
 | `LK21_DOWNLOAD_DIR` | `.` | Folder unduhan |
+| `LK21_CURL` | `curl` | Binary curl |
 | `LK21_MPV_CONFIG_DIR` | `/storage/emulated/0/mpv` | Folder config mpv-android |
 
 ## Cara kerjanya
@@ -129,30 +308,67 @@ lk21-cli -c                       # lanjutkan dari riwayat
 2. Halaman film dan series adalah HTML biasa dari server.
 3. Daftar episode series tertanam di blok JSON `#season-data`.
 4. Iframe player mengarah ke `videonode.de/iframe3/<server>/<id>`.
-5. `POST https://videonode.de/api.php` dengan `host` dan `id` mengembalikan URL embed.
+5. `POST https://videonode.de/api.php` dengan `host` dan `id` mengembalikan URL
+   embed.
 6. `GET https://playcdn.de/verify/<slug>` mengembalikan `.m3u8` final.
-7. `mpv` atau `vlc` menerima URL HLS dengan referer dan user agent yang benar.
+7. `mpv` atau `vlc` menerima URL HLS dengan referer dan User-Agent yang benar.
 
-Server `p2p` adalah jalur yang paling teruji. `cast` dan `hydrax` memakai player berbeda; kalau gagal di-resolve, klien otomatis kembali ke `p2p`.
+Server `p2p` adalah jalur yang paling teruji. `cast` dan `hydrax` memakai player
+berbeda; kalau gagal di-resolve, klien otomatis kembali ke `p2p`.
 
-## Riwayat
+## FAQ
 
-Riwayat disimpan di:
+<details>
 
-```
-${XDG_STATE_HOME:-$HOME/.local/state}/lk21-cli/history
-```
+- **Kenapa lk21.de, bukan Idlix?** Playback Idlix dilindungi Cloudflare
+  Turnstile, jadi klien terminal tidak bisa mendapatkan sesi pemutaran. lk21.de
+  memakai player HTML biasa dan URL HLS yang bisa diverifikasi.
+- **Bisa nonton series?** Bisa. Hasil pencarian bertanda `[S1 E16]` membuka
+  pemilih season dan episode.
+- **Bisa pakai VLC?** Bisa: `--vlc` atau `LK21_PLAYER=vlc`.
+- **Cara mengunduh?** Pakai `--download`; file masuk ke folder kerja.
+- **Ganti folder unduhan?** Set `LK21_DOWNLOAD_DIR`.
+- **Lanjut dari episode terakhir?** `-c`.
+- **Riwayat disimpan di mana?** `~/.local/state/lk21-cli/history`.
+- **Subtitle?** Stream dari sumber sudah berisi subtitle Indonesia. Aktifkan
+  di player (mpv: tekan `v`).
+- **Kenapa playback gagal di Termux?** Pakai APK mpv/VLC, lihat
+  [Android (Termux)](#tier-1-linux-macos-android).
+- **Satu server rusak?** Tinggalkan saja; `p2p` adalah bawaan dan
+  `cast`/`hydrax` otomatis kembali ke `p2p`.
 
-Setiap baris mencatat tipe, slug, judul, season, dan episode. `lk21-cli -c` menampilkan 20 entri terakhir.
+**Catatan:** semua fitur tercantum di `lk21-cli --help`.
 
-## Tes
+</details>
+
+## Maintainer
+
+`lk21-cli` dibuat dan dirawat oleh
+**[Zoltraak57](https://github.com/Zoltraak57)** (Zola Maulana).
+
+- GitHub: [@Zoltraak57](https://github.com/Zoltraak57)
+- Issue: [github.com/Zoltraak57/lk21-cli/issues](https://github.com/Zoltraak57/lk21-cli/issues)
+
+## Kontribusi
+
+Pull request sangat diterima. Untuk bug atau permintaan fitur, buka
+[issue](https://github.com/Zoltraak57/lk21-cli/issues).
+
+Sebelum mengirim PR, jalankan tes:
 
 ```sh
 sh tests/run.sh
 ```
 
-Semua tes berjalan offline dengan fixture. Cakupannya: JSON pencarian, HTML detail, JSON episode, iframe player, JSON embed/verify, daftar jelajah, riwayat, dan format menu.
+Semua tes berjalan offline; setiap parser diuji dengan fixture HTML dan JSON di
+`tests/fixtures`.
 
-## Catatan
+## Lisensi
 
-`lk21-cli` hanya mengambil link yang sudah dipublikasikan situs. Proyek ini tidak menyimpan atau mengunggah video apa pun. Semua konten milik pemiliknya masing-masing. Pakai hanya di wilayah yang memang legal untuk mengakses konten tersebut.
+MIT. Lihat [LICENSE](LICENSE).
+
+## Disclaimer
+
+Proyek ini hanya alat klien. Tidak ada video yang di-hosting di sini. Semua
+konten berasal dari lk21.de dan pihak ketiga; gunakan dengan tanggung jawab dan
+patuhi hukum yang berlaku di wilayahmu.
