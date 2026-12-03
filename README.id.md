@@ -47,6 +47,7 @@ menu pilihan.
   - [Tier 1: Linux, macOS, Android](#tier-1-linux-macos-android)
   - [Dari source](#dari-source)
 - [Uninstall](#uninstall)
+- [Update](#update)
 - [Dependensi](#dependensi)
 - [Penggunaan](#penggunaan)
 - [Cara kerjanya](#cara-kerjanya)
@@ -227,6 +228,23 @@ rm -rf ~/.local/state/lk21-cli
 
 </details>
 
+## Update
+
+```sh
+lk21-cli -U
+```
+
+`-U` mengunduh skrip terbaru dari branch `master`, membandingkan
+`version_number` dengan salinan yang sedang dipakai, lalu mengganti file hanya
+kalau versi remote lebih baru. Hasil unduhan diperiksa shebang, header
+`lk21-cli`, dan sintaks `sh -n` sebelum dipasang.
+
+Set `LK21_UPDATE_URL` untuk menunjuk salinan lain (dipakai oleh tes):
+
+```sh
+LK21_UPDATE_URL="file://$PWD/lk21-cli" lk21-cli -U
+```
+
 ## Dependensi
 
 - `curl`
@@ -266,6 +284,7 @@ jalan. Spasi berlebih di query juga dirapikan.
 | `--download` | Unduh stream, bukan memutar |
 | `--debug` | Cetak URL `.m3u8` hasil resolve |
 | `--no-detach` | Jalankan player di depan (tidak di background) |
+| `-U, --update` | Perbarui `lk21-cli` ke versi terbaru |
 | `-c, --continue` | Lanjutkan dari riwayat |
 | `-h, --help` | Bantuan |
 | `-V, --version` | Versi |
@@ -301,6 +320,7 @@ Setelah episode diputar, menu menawarkan `next`, `replay`, `select`, dan
 | `LK21_DOWNLOAD_DIR` | `.` | Folder unduhan |
 | `LK21_CURL` | `curl` | Binary curl |
 | `LK21_MPV_CONFIG_DIR` | `/storage/emulated/0/mpv` | Folder config mpv-android |
+| `LK21_UPDATE_URL` | GitHub raw `master` | URL skrip untuk `-U` |
 
 ## Cara kerjanya
 

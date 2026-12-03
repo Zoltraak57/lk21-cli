@@ -46,6 +46,7 @@ Monochrome by design: white and bold only, no colours, no URLs in the picker.
   - [Tier 1: Linux, macOS, Android](#tier-1-linux-macos-android)
   - [From source](#from-source)
 - [Uninstall](#uninstall)
+- [Update](#update)
 - [Dependencies](#dependencies)
 - [Usage](#usage)
 - [How it works](#how-it-works)
@@ -227,6 +228,23 @@ rm -rf ~/.local/state/lk21-cli
 
 </details>
 
+## Update
+
+```sh
+lk21-cli -U
+```
+
+`-U` downloads the newest script from the `master` branch, compares its
+`version_number` with the running copy, and replaces the file only when the
+remote version is newer. The download is checked for a valid shebang, the
+`lk21-cli` header, and `sh -n` syntax before it is installed.
+
+Set `LK21_UPDATE_URL` to point at another copy (used by the tests):
+
+```sh
+LK21_UPDATE_URL="file://$PWD/lk21-cli" lk21-cli -U
+```
+
 ## Dependencies
 
 - `curl`
@@ -266,6 +284,7 @@ both work. Queries are also trimmed of extra whitespace.
 | `--download` | Download the stream instead of playing |
 | `--debug` | Print the resolved `.m3u8` URL |
 | `--no-detach` | Keep the player in the foreground |
+| `-U, --update` | Update `lk21-cli` to the newest version |
 | `-c, --continue` | Continue from history |
 | `-h, --help` | Help |
 | `-V, --version` | Version |
@@ -301,6 +320,7 @@ After an episode plays, the menu offers `next`, `replay`, `select`, and
 | `LK21_DOWNLOAD_DIR` | `.` | Download folder |
 | `LK21_CURL` | `curl` | curl binary |
 | `LK21_MPV_CONFIG_DIR` | `/storage/emulated/0/mpv` | mpv-android config folder |
+| `LK21_UPDATE_URL` | GitHub raw `master` | Script URL used by `-U` |
 
 ## How it works
 

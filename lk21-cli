@@ -2,7 +2,8 @@
 # lk21-cli - search, browse, and stream movies/series from lk21.de
 # POSIX sh; see README.md for dependencies and usage.
 
-version_number="0.1.0"
+version_number="0.2.0"
+update_url="${LK21_UPDATE_URL:-https://raw.githubusercontent.com/Zoltraak57/lk21-cli/master/lk21-cli}"
 
 site="${LK21_SITE:-https://lk21.de}"
 site="${site%/}"
@@ -33,6 +34,7 @@ season=""
 episode=""
 index=""
 download=0
+update_now=0
 tmpdir=""
 
 die() {
@@ -740,6 +742,88 @@ post_play_menu() {
     done
 }
 
+# UPDATE
+
+# Follow symlinks so the update replaces the real file, not the link.
+self_path() {
+    _self="$1"
+    case "$_self" in
+        */*) ;;
+        *)
+            _found="$(command -v "$_self" 2>/dev/null)" || _found=""
+            [ -n "$_found" ] && _self="$_found"
+            ;;
+    esac
+    _hops=0
+    while [ -L "$_self" ] && [ "$_hops" -lt 20 ]; do
+        _link="$(readlink "$_self")" || break
+        case "$_link" in
+            /*) _self="$_link" ;;
+            *) _self="$(dirname "$_self")/$_link" ;;
+        esac
+        _hops=$((_hops + 1))
+    done
+    printf '%s\n' "$_self"
+}
+
+# Exit 0 when $1 is a newer version than $2.
+version_gt() {
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        na = split(a, x, /[.-]/)
+        nb = split(b, y, /[.-]/)
+        n = (na > nb) ? na : nb
+        for (i = 1; i <= n; i++) {
+            p = (i <= na) ? x[i] + 0 : 0
+            q = (i <= nb) ? y[i] + 0 : 0
+            if (p > q) exit 0
+            if (p < q) exit 1
+        }
+        exit 1
+    }'
+}
+
+# Replace the running script with the newest one published upstream.
+# An explicit path is used by the tests; normal use updates $0.
+self_update() {
+    _path="$(self_path "${1:-$0}")"
+    _dir="$(dirname "$_path")"
+    _name="${_path##*/}"
+    if [ ! -w "$_path" ] && [ ! -w "$_dir" ]; then
+        die "Cannot write $_path. Reinstall as root or update manually."
+    fi
+    info "Checking for updates..."
+    _tmp="$_dir/.$_name.update.$$"
+    if ! "$curl_exe" -fsSL --max-time 30 -A "$user_agent" "$update_url" -o "$_tmp"; then
+        rm -f "$_tmp"
+        die "Could not download the update from $update_url"
+    fi
+    _new_version="$(sed -n 's/^version_number="\([^"]*\)".*/\1/p' "$_tmp" | head -n 1)"
+    if [ -z "$_new_version" ] ||
+        ! head -n 1 "$_tmp" | grep -q '^#!/bin/sh' ||
+        ! grep -q '^# lk21-cli' "$_tmp"; then
+        rm -f "$_tmp"
+        die "Downloaded file does not look like lk21-cli"
+    fi
+    if ! sh -n "$_tmp" 2>/dev/null; then
+        rm -f "$_tmp"
+        die "Downloaded update has syntax errors"
+    fi
+    if ! version_gt "$_new_version" "$version_number"; then
+        rm -f "$_tmp"
+        info "Already up to date ($version_number)."
+        return 0
+    fi
+    chmod 755 "$_tmp" || {
+        rm -f "$_tmp"
+        die "Could not make the update executable"
+    }
+    if ! mv -f "$_tmp" "$_path"; then
+        rm -f "$_tmp"
+        die "Could not replace $_path"
+    fi
+    info "Updated lk21-cli: $version_number -> $_new_version"
+}
+
 # HELP
 
 help_info() {
@@ -764,6 +848,7 @@ Options:
   --download          download the stream with yt-dlp/curl
   --debug             print the resolved stream URL only
   --no-detach         run the player in the foreground
+  -U, --update        update lk21-cli to the newest version
   -c, --continue      resume from history
   -h, --help          show this help
   -V, --version       show version
@@ -828,6 +913,7 @@ parse_args() {
             --download) download=1 ;;
             --debug) debug=1 ;;
             --no-detach) no_detach=1 ;;
+            -U | --update) update_now=1 ;;
             -c | --continue) command=continue ;;
             -h | --help) help_info ;;
             -V | --version)
@@ -856,6 +942,12 @@ parse_args() {
 
 main() {
     parse_args "$@"
+    dep_ch "$curl_exe"
+
+    if [ "$update_now" = 1 ]; then
+        self_update
+        exit 0
+    fi
 
     if [ -z "$menu_program" ]; then
         if command -v fzf >/dev/null 2>&1; then
@@ -871,8 +963,6 @@ main() {
 
     tmpdir="$(mktemp -d 2>/dev/null || mktemp -d -t lk21-cli)" || die "Could not create temp dir"
     trap cleanup 0
-
-    dep_ch "$curl_exe"
 
     if [ "$debug" = 0 ] && [ "$download" = 0 ]; then
         if is_android; then
