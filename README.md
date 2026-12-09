@@ -16,6 +16,12 @@
 Sibling of <a href="https://github.com/Zoltraak57/ani-id-cli">ani-id-cli</a> · Maintained by <a href="https://github.com/Zoltraak57">Zoltraak57</a>
 </p>
 
+
+
+https://github.com/user-attachments/assets/94866b5a-6800-48a7-bb3c-b833fd593f03
+
+
+
 <h3 align="center">
 A shell CLI to search, browse, and stream movies and series from <a href="https://lk21.de">lk21.de</a> in your terminal.
 </h3>
