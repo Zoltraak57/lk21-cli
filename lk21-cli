@@ -2,7 +2,7 @@
 # lk21-cli - search, browse, and stream movies/series from lk21.de
 # POSIX sh; see README.md for dependencies and usage.
 
-version_number="0.2.0"
+version_number="0.2.1"
 update_url="${LK21_UPDATE_URL:-https://raw.githubusercontent.com/Zoltraak57/lk21-cli/master/lk21-cli}"
 
 site="${LK21_SITE:-https://lk21.de}"
@@ -556,7 +556,7 @@ history_list() {
 
 load_search() {
     if [ -z "$query" ]; then
-        printf '\033[1mSearch\033[0m Movie/Series: ' >&2
+        printf '\033[1;97;41m Search \033[0m \033[1mMovie/Series\033[0m: ' >&2
         IFS= read -r query
     fi
     query="$(normalize_query "$query")"
