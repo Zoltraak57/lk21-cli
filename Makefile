@@ -16,4 +16,6 @@ test:
 
 check:
 	sh -n lk21-cli
+	sh -n install.sh
+	sh -n install.id.sh
 	sh tests/run.sh

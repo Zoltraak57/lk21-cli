@@ -49,6 +49,7 @@ Monochrome by design: white and bold only, no colours, no URLs in the picker.
 
 - [Something broke](#something-broke)
 - [Install](#install)
+  - [Quick install](#quick-install)
   - [Tier 1: Linux, macOS, Android](#tier-1-linux-macos-android)
   - [From source](#from-source)
 - [Uninstall](#uninstall)
@@ -90,6 +91,37 @@ Then open an [issue](https://github.com/Zoltraak57/lk21-cli/issues) with the
 
 ## Install
 
+### Quick install
+
+Linux, macOS, and Termux. The installer checks the dependencies and puts the
+script in `~/.local/bin` (or `$PREFIX/bin` on Termux):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zoltraak57/lk21-cli/master/install.sh | sh
+```
+
+Pass options after `sh -s --`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zoltraak57/lk21-cli/master/install.sh \
+  | sh -s -- --prefix "$HOME/bin" --lang en
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--prefix DIR` | `~/.local/bin` | Install directory |
+| `--lang en\|id` | locale | Installer language |
+| `--yes` | off | Skip the confirmation |
+| `--no-deps` | off | Skip dependency checks |
+| `--interactive` | off | Ask for confirmation even when piped |
+| `-h`, `--help` | | Help |
+
+The Indonesian installer is `install.id.sh`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zoltraak57/lk21-cli/master/install.id.sh | sh
+```
+
 ### Tier 1: Linux, macOS, Android
 
 *Supported and tested platforms.*
@@ -103,13 +135,7 @@ Debian/Ubuntu:
 sudo apt install curl fzf mpv yt-dlp
 ```
 
-Then install the CLI:
-
-```sh
-git clone https://github.com/Zoltraak57/lk21-cli.git
-cd lk21-cli
-make install PREFIX="$HOME/.local"
-```
+Then run the [Quick install](#quick-install) command.
 
 Make sure `~/.local/bin` is on your `PATH`. Without root, this is enough:
 
@@ -127,13 +153,7 @@ Install the dependencies with Homebrew:
 brew install curl fzf mpv yt-dlp
 ```
 
-Then install the CLI from source:
-
-```sh
-git clone https://github.com/Zoltraak57/lk21-cli.git
-cd lk21-cli
-make install PREFIX="$HOME/.local"
-```
+Then run the [Quick install](#quick-install) command.
 
 Make sure `~/.local/bin` is on your `PATH`.
 
@@ -148,13 +168,8 @@ pkg up -y
 pkg install curl fzf mpv yt-dlp termux-am git
 ```
 
-Install the CLI:
-
-```sh
-git clone https://github.com/Zoltraak57/lk21-cli.git
-cd lk21-cli
-make install PREFIX="$PREFIX"
-```
+Then run the [Quick install](#quick-install) command. On Termux the installer
+detects `$PREFIX` and installs to `$PREFIX/bin`.
 
 On Android 14, `termux-am` is required so the `am` command can launch other
 apps.
