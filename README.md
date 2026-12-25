@@ -7,7 +7,7 @@
 <a href="https://github.com/Zoltraak57"><img src="https://img.shields.io/badge/Maintainer-Zoltraak57-blue.svg" alt="Maintainer"></a>
 <a href="https://github.com/Zoltraak57/lk21-cli"><img src="https://img.shields.io/badge/Code-POSIX%20sh-blue.svg" alt="Code"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License MIT"></a>
- <img width="1280" height="640" alt="lk21-cli-logo" src="https://github.com/user-attachments/assets/252acecc-3afe-4041-94b8-85ffc9f012ad" />
+ <img width="720" height="640" alt="lk21-cli-logo" src="https://github.com/user-attachments/assets/252acecc-3afe-4041-94b8-85ffc9f012ad" />
 
 <br>
 </p>
